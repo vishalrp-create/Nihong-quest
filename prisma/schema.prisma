@@ -1,0 +1,436 @@
+// Nihongo Quest - JLPT Study Platform Schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Authentication & Users ───────────────────────────────────
+
+model User {
+  id             String    @id @default(cuid())
+  name           String?
+  email          String    @unique
+  emailVerified  DateTime?
+  hashedPassword String?
+  image          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  cardProgress   UserCardProgress[]
+  examAttempts   ExamAttempt[]
+  studySessions  StudySession[]
+}
+
+// ─── JLPT Structure ──────────────────────────────────────────
+
+enum JLPTLevel {
+  N5
+  N4
+  N3
+  N2
+  N1
+}
+
+enum CardCategory {
+  KANJI
+  VOCABULARY
+  GRAMMAR
+  READING
+  LISTENING
+}
+
+// ─── Source Material (Books/PDFs) ─────────────────────────────
+
+model SourceMaterial {
+  id          String       @id @default(cuid())
+  title       String       // e.g. "Official Practice Book 2012"
+  fileName    String       // original file name
+  filePath    String       // path to the file
+  fileType    String       // pdf, mp3, mp4, xlsx
+  level       JLPTLevel
+  category    CardCategory
+  description String?
+  createdAt   DateTime     @default(now())
+
+  // Relations
+  cards         StudyCard[]
+  examQuestions ExamQuestion[]
+}
+
+// ─── Study Cards (Flashcards) ────────────────────────────────
+
+model StudyCard {
+  id           String       @id @default(cuid())
+  level        JLPTLevel
+  category     CardCategory
+  
+  // Content fields
+  front        String       // Question side (e.g., Kanji character, Japanese sentence)
+  back         String       // Answer side (e.g., reading, meaning, translation)
+  frontHtml    String?      // Rich HTML content for front
+  backHtml     String?      // Rich HTML content for back
+  
+  // Japanese-specific fields
+  kanji        String?      // The kanji character(s)
+  hiragana     String?      // Hiragana reading
+  katakana     String?      // Katakana reading
+  romaji       String?      // Romanized reading
+  meaning      String?      // English meaning
+  exampleSentence   String? // Example sentence in Japanese
+  exampleTranslation String? // Example sentence translation
+  audioUrl     String?      // URL to audio pronunciation
+  imageUrl     String?      // URL to related image
+  
+  // Metadata
+  tags         String[]     // Searchable tags
+  difficulty   Int          @default(1) // 1-5 difficulty rating
+  sourcePageNumber Int?     // Page in source material
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  // Relations
+  sourceId     String?
+  source       SourceMaterial? @relation(fields: [sourceId], references: [id])
+  userProgress UserCardProgress[]
+
+  @@index([level, category])
+  @@index([kanji])
+}
+
+// ─── Spaced Repetition (SRS) Progress ────────────────────────
+
+model UserCardProgress {
+  id              String   @id @default(cuid())
+  
+  // SM-2 Algorithm fields
+  easeFactor      Float    @default(2.5)  // E-Factor (min 1.3)
+  interval        Int      @default(0)    // Days until next review
+  repetitions     Int      @default(0)    // Successful repetitions in a row
+  nextReviewDate  DateTime @default(now())
+  lastReviewDate  DateTime?
+  
+  // Stats
+  totalReviews    Int      @default(0)
+  correctCount    Int      @default(0)
+  incorrectCount  Int      @default(0)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cardId          String
+  card            StudyCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, cardId])
+  @@index([userId, nextReviewDate])
+}
+
+// ─── Mock Exams ──────────────────────────────────────────────
+
+model MockExam {
+  id           String       @id @default(cuid())
+  title        String       // e.g., "JLPT N5 Practice Test 2012"
+  description  String?
+  level        JLPTLevel
+  
+  // Timing (in minutes) - matches real JLPT format
+  vocabTime    Int          @default(25)
+  grammarTime  Int          @default(50)
+  readingTime  Int          @default(0)  // Combined with grammar in some levels
+  listeningTime Int         @default(30)
+  
+  totalQuestions Int        @default(0)
+  passingScore   Int        @default(0)  // Points needed to pass
+  
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  // Relations
+  questions    ExamQuestion[]
+  attempts     ExamAttempt[]
+}
+
+model ExamQuestion {
+  id           String       @id @default(cuid())
+  examId       String
+  exam         MockExam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  
+  category     CardCategory
+  questionText String       // The question
+  questionHtml String?      // Rich HTML question
+  audioUrl     String?      // For listening questions
+  imageUrl     String?      // For reading passages with images
+  
+  // Multiple choice options (JSON arrays)
+  options      String[]     // ["option1", "option2", "option3", "option4"]
+  correctIndex Int          // Index of correct answer (0-3)
+  explanation  String?      // Why this answer is correct
+  
+  points       Int          @default(1)
+  orderIndex   Int          // Question order in the exam
+  
+  // Source tracking
+  sourceId     String?
+  source       SourceMaterial? @relation(fields: [sourceId], references: [id])
+  sourcePageNumber Int?
+
+  // Relations  
+  answers      ExamAnswer[]
+
+  @@index([examId, orderIndex])
+}
+
+model ExamAttempt {
+  id           String       @id @default(cuid())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  examId       String
+  exam         MockExam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  
+  score        Int          @default(0)
+  totalPoints  Int          @default(0)
+  percentage   Float        @default(0)
+  passed       Boolean      @default(false)
+  
+  startedAt    DateTime     @default(now())
+  completedAt  DateTime?
+  timeSpentSec Int?         // Total seconds spent
+
+  // Relations
+  answers      ExamAnswer[]
+}
+
+model ExamAnswer {
+  id           String       @id @default(cuid())
+  attemptId    String
+  attempt      ExamAttempt  @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  questionId   String
+  question     ExamQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  
+  selectedIndex Int?        // Which option the user selected
+  isCorrect    Boolean      @default(false)
+  timeSpentSec Int?         // Seconds spent on this question
+}
+
+// ─── Study Sessions ──────────────────────────────────────────
+
+model StudySession {
+  id           String       @id @default(cuid())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  level        JLPTLevel
+  category     CardCategory
+  
+  cardsStudied Int          @default(0)
+  cardsCorrect Int          @default(0)
+  durationSec  Int          @default(0)
+  
+  startedAt    DateTime     @default(now())
+  endedAt      DateTime?
+}
+
+// ─── Kanji Learning System ───────────────────────────────────
+
+model Kanji {
+  id              String    @id @default(cuid())
+  character       String    @unique  // The kanji character itself
+  
+  // Readings
+  onyomi          String[]  // On'yomi readings (Chinese-derived)
+  kunyomi         String[]  // Kun'yomi readings (Japanese)
+  
+  // Meanings
+  meanings        String[]  // English meanings
+  
+  // Learning metadata
+  jlptLevel       JLPTLevel
+  grade           Int?      // Japanese school grade level (1-6, 8 for jouyou)
+  frequency       Int?      // Frequency rank in Japanese
+  strokeCount     Int?      // Number of strokes
+  
+  // Irodori curriculum data
+  irodoriNumber   Int?      @unique  // 漢字番号 from irodori
+  firstLesson     String?   // When first introduced (e.g., "入門 第3課")
+  lessonBook      String?   // 冊 (e.g., "入門", "初級1")
+  lessonNumber    Int?      // 課 number
+  
+  // KanjiVG data
+  svgPath         String?   // Path to SVG stroke diagram file
+  svgData         String?   // Inline SVG data (optional, for faster loading)
+  
+  // Related
+  radicals        String[]  // Radical components
+  components      String[]  // Component kanji that make up this kanji
+  exampleWords    Json?     // [{word: "名前", reading: "なまえ", meaning: "name"}]
+  
+  // Source tracking
+  source          String?   // "irodori", "jouyou", "jlpt", etc.
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([jlptLevel])
+  @@index([irodoriNumber])
+}
+
+// ─── Grammar Pattern System ──────────────────────────────────
+
+model GrammarPattern {
+  id              String       @id @default(cuid())
+  
+  // Pattern identification
+  pattern         String       // The grammar pattern (e.g., "Nです", "【場所】から来ました")
+  patternNumber   String?      // Pattern numbering in lesson (e.g., "❶", "❷")
+  
+  // Descriptions
+  title           String?      // Lesson title
+  explanation     String?      // How to use this pattern
+  exampleSentence String       // Example using the pattern
+  translation     String?      // English translation of example
+  romaji          String?      // Romaji reading of the pattern
+  
+  // Curriculum placement
+  jlptLevel       JLPTLevel
+  lessonBook      String       // 冊 (e.g., "入門", "初級1", "初級2")
+  topicName       String?      // トピック
+  lessonTitle     String?      // タイトル
+  orderInLesson   Int          // Order within the lesson
+
+  // Cross-references
+  maruguotoMapping String?     // Corresponding Marugoto textbook pattern
+  relatedPatterns  String[]    // Related grammar patterns
+  
+  // Source tracking
+  source          String?      // "irodori", "jlpt-sensei", etc.
+  
+  // Difficulty
+  difficulty      Int          @default(1) // 1-5
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([jlptLevel, lessonBook])
+  @@index([pattern])
+}
+
+// ─── Can-Do Competency Framework ─────────────────────────────
+
+enum SkillType {
+  SPEAKING
+  LISTENING
+  READING
+  WRITING
+  INTERACTION
+}
+
+enum CEFRLevel {
+  A1
+  A2
+  B1
+  B2
+  C1
+  C2
+}
+
+model CanDoStatement {
+  id              String       @id @default(cuid())
+  
+  // Can-Do description
+  statement       String       // The Can-Do statement (e.g., "人に会ったとき、あいさつをすることができる。")
+  statementEn     String?      // English translation
+  
+  // Classification
+  skillType       SkillType    // Speaking, listening, etc.
+  cefrLevel       CEFRLevel    // CEFR level (A1, A2, etc.)
+  jlptLevel       JLPTLevel?   // Approximate JLPT level
+  
+  // Curriculum context
+  lessonBook      String       // 冊 (e.g., "入門")
+  topicName       String       // トピック
+  lessonTitle     String       // 課 title
+  activityNumber  Int?         // 活動番号
+  activityTitle   String?      // 活動タイトル
+  
+  // JF Standard mapping
+  jfCanDoCode     String?      // Original JF Can-Do code (e.g., "<129>")
+  jfCanDoText     String?      // Full JF Standard Can-Do
+  jfCategory      String?      // JF category (e.g., "やりとり（口頭）／暮らす")
+  
+  // Progress tracking
+  userProgress    CanDoProgress[]
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([jlptLevel, skillType])
+  @@index([cefrLevel])
+}
+
+model CanDoProgress {
+  id              String         @id @default(cuid())
+  userId          String
+  canDoId         String
+  canDo           CanDoStatement @relation(fields: [canDoId], references: [id], onDelete: Cascade)
+  
+  // Self-assessment
+  confidenceLevel Int            @default(1) // 1-5: Can't do → Can do easily
+  lastPracticed   DateTime?
+  notes           String?
+  
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@unique([userId, canDoId])
+}
+
+// ─── Curated Learning Resources ──────────────────────────────
+
+enum ResourceType {
+  TEXTBOOK
+  WEBSITE
+  APP
+  VIDEO
+  PODCAST
+  DICTIONARY
+  COMMUNITY
+  TOOL
+  COURSE
+}
+
+model LearningResource {
+  id              String         @id @default(cuid())
+  
+  // Resource info
+  title           String
+  url             String?
+  description     String?
+  
+  // Classification
+  type            ResourceType
+  category        String?        // e.g., "Grammar", "Vocabulary", "Kanji"
+  level           JLPTLevel?     // Target level (null if all levels)
+  
+  // Indicators from Awesome-Japanese
+  isFree          Boolean        @default(true)
+  isMobile        Boolean        @default(false)
+  requiresJapaneseUI Boolean     @default(false)
+  requiresJapanIP Boolean        @default(false)
+  
+  // Quality metrics
+  recommendationScore Int?       @default(0)
+  tags            String[]
+  
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([type, level])
+}

@@ -1,0 +1,38 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: nihongo-quest-db
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: nihongo_quest
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    networks:
+      - nihongo-network
+
+  app:
+    build: .
+    container_name: nihongo-quest-app
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://${DB_USER}:${DB_PASSWORD}@db:5432/nihongo_quest
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET}
+      NEXTAUTH_URL: https://${DOMAIN_NAME}
+      NODE_ENV: production
+    depends_on:
+      - db
+    restart: unless-stopped
+    networks:
+      - nihongo-network
+
+volumes:
+  postgres_data:
+
+networks:
+  nihongo-network:
+    driver: bridge
